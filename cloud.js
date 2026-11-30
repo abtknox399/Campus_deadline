@@ -5,12 +5,12 @@ const indicator=()=>document.getElementById('cloud-status');
 function show(message,kind){const node=indicator();if(node){node.textContent=message;node.dataset.status=kind||''}const reload=document.getElementById('cloud-reload');if(reload)reload.hidden=kind!=='error'}
 function reset(){generation++;db=null;owner='';revision=null;queue=Promise.resolve(true);failed=false;pending=0;show('Not connected')}
 async function open(client,id){reset();db=client;owner=id;const g=generation;show('Loading workspace…','busy');
-let {data,error}=await client.from('campus_workspaces').select('trusted,notices,tasks,papers,revision').eq('user_id',id).maybeSingle();
+let {data,error}=await client.from('campus_workspaces').select('trusted,notices,tasks,papers,sync_history,revision').eq('user_id',id).maybeSingle();
 if(error)throw error;
-if(!data){const created=await client.from('campus_workspaces').insert({user_id:id}).select('trusted,notices,tasks,papers,revision').single();
-if(created.error){if(created.error.code!=='23505')throw created.error;const existing=await client.from('campus_workspaces').select('trusted,notices,tasks,papers,revision').eq('user_id',id).single();if(existing.error)throw existing.error;data=existing.data}else data=created.data}
+if(!data){const created=await client.from('campus_workspaces').insert({user_id:id}).select('trusted,notices,tasks,papers,sync_history,revision').single();
+if(created.error){if(created.error.code!=='23505')throw created.error;const existing=await client.from('campus_workspaces').select('trusted,notices,tasks,papers,sync_history,revision').eq('user_id',id).single();if(existing.error)throw existing.error;data=existing.data}else data=created.data}
 if(g!==generation||owner!==id)throw Error('Session changed');
-revision=data.revision;show('Cloud workspace connected','ok');return {trusted:data.trusted,notices:data.notices,tasks:data.tasks,papers:data.papers};
+revision=data.revision;show('Cloud workspace connected','ok');return {trusted:data.trusted,notices:data.notices,tasks:data.tasks,papers:data.papers,sync_history:data.sync_history||[]};
 }
 function save(snapshot){if(!db||!owner||revision===null||failed){show('Changes not saved. Reload workspace to recover.','error');return Promise.resolve(false)}
 const id=owner,g=generation,client=db,copy=JSON.parse(JSON.stringify(snapshot));pending++;show('Saving changes…','busy');
