@@ -3,7 +3,7 @@
 const by=id=>document.getElementById(id);
 const theme=by('theme');function setTheme(v){document.documentElement.dataset.theme=v;theme.textContent=v==='dark'?'☀':'☾';theme.setAttribute('aria-pressed',String(v==='dark'));try{localStorage.setItem('campus-theme',v)}catch{}}
 let preference;try{preference=localStorage.getItem('campus-theme')}catch{}setTheme(preference==='dark'?'dark':'light');theme.onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
-by('hero-samples').onclick=()=>by('samples').click();
+by('hero-samples').onclick=()=>go('calendar');
 by('noticefile').onchange=async e=>{let f=e.target.files[0];if(!f)return;if(f.size>20000||!f.name.toLowerCase().endsWith('.txt')){toast('Choose a TXT file under 20 KB.');e.target.value='';return}try{by('body').value=await f.text();if(!by('subject').value)by('subject').value=f.name.replace(/\.txt$/i,'').slice(0,180);toast('Text loaded. Confirm the sender and subject.')}catch{toast('Could not read this file.')}};
 const noticeSearch=by('notice-search');function filterNotices(){let q=noticeSearch.value.trim().toLowerCase();by('notices').querySelectorAll('.item').forEach(el=>el.hidden=!el.textContent.toLowerCase().includes(q))}noticeSearch.oninput=filterNotices;
 let cursor=new Date(),selected='',onlyUpcoming=false;cursor=new Date(cursor.getFullYear(),cursor.getMonth(),1);
