@@ -1,0 +1,49 @@
+/* Supabase identity and explicit, read-only Gmail sync.
+   No Gmail network requests occur until Sync now is clicked. */
+(()=>{
+'use strict';
+const el=id=>document.getElementById(id);
+const scope='https://www.googleapis.com/auth/gmail.readonly';
+const base='https://gmail.googleapis.com/gmail/v1/users/me';
+let auth=null,user=null,googleClientId='',token='',expires=0,busy=false,epoch=0,controller=null,consentPending=false,signingOut=false;
+const status=s=>{el('sync-status').textContent=s};
+function usable(){return !!token&&Date.now()<expires-15000}
+function connectedUI(){const ready=usable(),available=!!(user&&googleClientId&&window.google?.accounts?.oauth2);
+el('gmail-connect').disabled=!available||busy||consentPending;el('gmail-connect').textContent=ready?'Reconnect Gmail':'Connect Gmail';el('gmail-sync').disabled=!ready||busy||!user||!state.trusted.length;el('gmail-disconnect').hidden=!token;el('gmail-disconnect').disabled=busy;
+el('gmail-badge').textContent=ready?'Connected':'Not connected';el('gmail-setting').textContent=ready?'Connected for this session':'Not connected';el('sync-trusted').textContent=state.trusted.length+' trusted sender'+(state.trusted.length===1?'':'s');}
+function resetToken(){token='';expires=0;consentPending=false;epoch++;if(controller)controller.abort();controller=null;busy=false;connectedUI()}
+function lock(message){user=null;resetToken();document.body.classList.add('auth-locked');document.querySelector('aside').hidden=true;el('main').hidden=true;el('auth-screen').hidden=false;loadWorkspace('');el('auth-setting').textContent='Not connected';el('auth-status').textContent=message||'Sign in to continue.'}
+function unlock(u){user=u;loadWorkspace(u.id);el('profile-name').textContent=u.user_metadata?.full_name||'Student';el('profile-email').textContent=u.email||'';el('auth-setting').textContent='Signed in';el('auth-screen').hidden=true;document.querySelector('aside').hidden=false;el('main').hidden=false;document.body.classList.remove('auth-locked');connectedUI();status(googleClientId?'Connect Gmail to enable on-demand sync.':'Gmail connection is not configured.')}
+function isConfig(c){return typeof c?.supabaseUrl==='string'&&/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(c.supabaseUrl)&&typeof c.supabasePublishableKey==='string'&&(c.supabasePublishableKey.startsWith('sb_publishable_')||c.supabasePublishableKey.startsWith('eyJ'))}
+async function start(){try{const r=await fetch('/api/config',{cache:'no-store'});if(!r.ok)throw Error('Configuration unavailable');const c=await r.json();if(!isConfig(c)||!window.supabase?.createClient)throw Error('Sign-in is not configured yet.');googleClientId=typeof c.googleClientId==='string'&&/^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(c.googleClientId)?c.googleClientId:'';
+auth=window.supabase.createClient(c.supabaseUrl,c.supabasePublishableKey,{auth:{flowType:'pkce',storage:window.sessionStorage,persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+el('sign-in').disabled=false;
+auth.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'&&!signingOut)lock('Signed out.');else if(user&&session?.user?.id!==user.id)lock('Session changed. Please sign in again.');});
+const {data,error}=await auth.auth.getUser();if(!error&&data.user){unlock(data.user)}else{lock('Continue with your Google account.')}
+}catch{lock('Sign-in is not configured yet. Contact the workspace administrator.');el('sign-in').disabled=true}}
+el('sign-in').onclick=async()=>{if(!auth)return;el('sign-in').disabled=true;el('auth-status').textContent='Opening Google sign-in…';try{const {error}=await auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/',queryParams:{prompt:'select_account'}}});if(error)throw error}catch{el('auth-status').textContent='Could not start sign-in. Please try again.';el('sign-in').disabled=false}};
+el('sign-out').onclick=async()=>{if(!auth)return;signingOut=true;resetToken();el('sign-out').disabled=true;try{const {error}=await auth.auth.signOut({scope:'local'});if(error)throw error;location.replace(location.origin+'/')}catch{signingOut=false;el('sign-out').disabled=false;toast('Sign-out failed. Please try again.')}};
+el('gmail-connect').onclick=()=>{if(!user||!googleClientId||busy||consentPending)return;const current=user.id,generation=epoch;consentPending=true;connectedUI();status('Waiting for Google permission…');try{const client=google.accounts.oauth2.initTokenClient({client_id:googleClientId,scope,include_granted_scopes:false,login_hint:user.email,callback:r=>{if(!user||user.id!==current||generation!==epoch)return;consentPending=false;if(r.error||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,scope)){status('Gmail access was not granted.');connectedUI();return}token=r.access_token;expires=Date.now()+Number(r.expires_in||3600)*1000;status('Permission granted. Press Sync now to fetch notices.');connectedUI()},error_callback:()=>{if(generation!==epoch)return;consentPending=false;status('Google permission window closed or could not open.');connectedUI()}});client.requestAccessToken({prompt:'consent'})}catch{consentPending=false;status('Could not open Google permission.');connectedUI()}};
+el('gmail-disconnect').onclick=()=>{const old=token;resetToken();status('Disconnected from Gmail. Existing deadlines remain on this device.');if(old&&window.google?.accounts?.oauth2)google.accounts.oauth2.revoke(old,()=>{})};
+async function gmail(path,access,signal){const response=await fetch(base+path,{headers:{Authorization:'Bearer '+access},cache:'no-store',signal});if(!response.ok){const e=new Error('Gmail request failed');e.code=response.status;throw e}return response.json()}
+function header(payload,name){return (payload?.headers||[]).find(h=>h.name.toLowerCase()===name.toLowerCase())?.value||''}
+function senderAddress(value){const bracket=value.match(/<([^<>]+)>/);const addr=(bracket?bracket[1]:value).trim().toLowerCase();return /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(addr)?addr:''}
+function plainText(part){if(!part||part.filename||header(part,'Content-Disposition').toLowerCase().startsWith('attachment'))return '';if(part.mimeType==='text/plain'&&part.body?.data){try{let raw=part.body.data.replace(/-/g,'+').replace(/_/g,'/');raw+='='.repeat((4-raw.length%4)%4);return new TextDecoder().decode(Uint8Array.from(atob(raw),c=>c.charCodeAt(0))).slice(0,20000)}catch{return ''}}return (part.parts||[]).map(plainText).filter(Boolean).join('\n').slice(0,20000)}
+const academic=/\b(assignment|deadline|submission|submit|exam|registration|register|project review|seminar|payment|fee|due date|last date|practical|viva|assessment|quiz|scheduled|workshop)\b/i;
+el('gmail-sync').onclick=async()=>{if(!user||busy||!state.trusted.length)return;if(!usable()){resetToken();status('Gmail permission expired. Reconnect to sync.');return}const owner=user.id,access=token,run=++epoch;controller=new AbortController();const signal=controller.signal;busy=true;connectedUI();let added=0,skipped=0,unsupported=0,more=false,scanned=0;
+const active=()=>!signal.aborted&&user?.id===owner&&workspaceOwner===owner&&epoch===run;
+try{status('Checking the connected Gmail account…');const profile=await gmail('/profile',access,signal);if(!active())return;if(String(profile.emailAddress||'').toLowerCase()!==String(user.email||'').toLowerCase()){resetToken();status('Connect the same Google account used to sign in. No notices were read.');return}
+const filters=state.trusted.filter(t=>/^(?:[a-z0-9._%+-]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(t)).slice(0,50);if(!filters.length)throw Error('No valid trusted senders');const days=['7','30','90'].includes(el('sync-range').value)?el('sync-range').value:'30';
+const q='newer_than:'+days+'d {'+filters.map(t=>'from:"'+t+'"').join(' ')+'}';const list=await gmail('/messages?'+new URLSearchParams({q,maxResults:'50',includeSpamTrash:'false'}),access,signal);more=!!list.nextPageToken;
+for(const message of (list.messages||[])){if(!active())return;const id=message.id;if(!/^[a-zA-Z0-9_-]+$/.test(id)||state.notices.some(n=>n.id===id)){skipped++;continue}scanned++;status('Scanning academic notices… '+scanned+' / '+(list.messages||[]).length);
+const meta=await gmail('/messages/'+encodeURIComponent(id)+'?format=metadata&metadataHeaders=From&metadataHeaders=Subject',access,signal);if(!active())return;const from=senderAddress(header(meta.payload,'From'));if(!from||!trusted(from)){skipped++;continue}
+const full=await gmail('/messages/'+encodeURIComponent(id)+'?format=full',access,signal);if(!active())return;const sender=senderAddress(header(full.payload,'From'));if(sender!==from||!trusted(sender)){skipped++;continue}
+const subject=(header(full.payload,'Subject')||'Academic notice').slice(0,180),body=plainText(full.payload);
+if(!body){unsupported++;continue}
+if(!academic.test(subject+'\n'+body)){skipped++;continue}
+if(importSyncedNotice(id,sender,subject,body)){added++;save()}else skipped++;
+}
+if(active()){status('Sync complete: '+added+' new notice(s), '+skipped+' skipped, '+unsupported+' unsupported message(s).'+(more?' More matching messages exist; this sync was limited to 50.':''));toast(added+' new notice(s) added to review queue.')}
+}catch(e){if(active()){if(e.code===401){resetToken();status('Gmail permission expired. Reconnect to continue.')}else if(e.code===403){status('Gmail access denied. Check your Google permissions and Gmail API configuration.')}else status('Sync stopped. '+added+' notice(s) saved. Try again later.')}}finally{if(epoch===run){busy=false;controller=null;connectedUI()}}};
+const baseRender=render;render=function(){baseRender();connectedUI()};document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy)connectedUI()});start();
+})();
