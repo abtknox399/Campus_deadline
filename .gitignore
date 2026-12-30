@@ -1,0 +1,6 @@
+# Secrets: real keys live only in these files, never in git.
+.env
+.env.*
+!.env.example
+.vercel
+node_modules
