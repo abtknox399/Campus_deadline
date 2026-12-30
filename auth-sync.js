@@ -7,6 +7,8 @@ const scope='https://www.googleapis.com/auth/gmail.readonly';
 const base='https://gmail.googleapis.com/gmail/v1/users/me';
 let auth=null,user=null,googleClientId='',token='',expires=0,busy=false,epoch=0,controller=null,consentPending=false,signingOut=false;
 const status=s=>{el('sync-status').textContent=s};
+/* Only for this site's own API. */
+window.campusAccessToken=async()=>(await auth?.auth.getSession())?.data?.session?.access_token||'';
 function usable(){return !!token&&Date.now()<expires-15000}
 function connectedUI(){const ready=usable(),available=!!(user&&googleClientId&&window.google?.accounts?.oauth2);
 el('gmail-connect').disabled=!available||busy||consentPending;el('gmail-connect').textContent=ready?'Reconnect Gmail':'Connect Gmail';el('gmail-sync').disabled=!ready||busy||!user||!state.trusted.length;el('gmail-disconnect').hidden=!token;el('gmail-disconnect').disabled=busy;

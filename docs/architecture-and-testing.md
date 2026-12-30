@@ -5,7 +5,8 @@ CampusDeadline is a student-owned academic planner. Email OTP is the identity me
 
 ## Architecture
 - Browser: responsive dashboard, task editor, review queue, monthly calendar, status/category/priority filters, recurring task creation, and reminder feed.
-- Local document processing: Tesseract.js screenshot OCR and PDF.js embedded-text extraction. Students verify text and explicitly create review candidates. Source images and PDFs are not saved.
+- Screenshot reading: a signed-in request to `api/analyse-screenshot.js`, which calls Gemini with a fixed JSON schema. `schedule.js` validates the reply and handles ranges and repeating dates. Tesseract.js OCR in the browser is the backup.
+- Local document processing: PDF.js embedded-text extraction. Source images and PDFs are not saved.
 - Extraction: deterministic academic task/date/time rules, explicit course labels, relative dates anchored to supplied notice dates, candidate evidence, urgency and ambiguity handling. Student approval precedes imported task scheduling.
 - Identity: Supabase email OTP and verified session. No service-role credentials in browser code.
 - Storage: owner-scoped PostgreSQL JSON workspace with row-level security, revision-checked writes, and authenticated cloud persistence.
