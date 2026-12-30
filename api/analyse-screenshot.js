@@ -7,6 +7,10 @@ const MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const WINDOW_MS = 60000;
 const MAX_PER_WINDOW = 10;
 const recent = new Map();
+// Tried in order when the main model is overloaded, out of quota or too slow.
+const BACKUP_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const ATTEMPT_MS = 40000;
+const TOTAL_MS = 95000; // The page stops waiting after 110 seconds.
 
 const text = description => ({type: 'string', description});
 // Kept free of length and number limits, which Gemini can reject as too complex. schedule.js checks the values.
@@ -107,7 +111,6 @@ function overLimit(user, now = Date.now()) {
 
 async function askGemini(key, image, mimeType, noticeDate) {
   const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
-  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
   const build = strict => ({
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'x-goog-api-key': key},
@@ -119,39 +122,60 @@ async function askGemini(key, image, mimeType, noticeDate) {
       ]}],
       generationConfig: {
         maxOutputTokens: 32768,
-        thinkingConfig: {thinkingLevel: 'LOW'},
+        ...(strict && {thinkingConfig: {thinkingLevel: 'LOW'}}),
         responseFormat: {text: {mimeType: 'APPLICATION_JSON', ...(strict && {schema: SCHEMA})}}
       }
     })
   });
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-  const send = (strict = true) => fetch(url, {...build(strict), signal: AbortSignal.timeout(45000)});
-  let response = await send();
-  if (response.status === 500 || response.status === 503) {
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    response = await send();
+  const deadline = Date.now() + TOTAL_MS;
+  // One try. Returns the deadlines, or throws a failure with a reason.
+  const attempt = async (model, strict) => {
+    const left = deadline - Date.now();
+    if (left < 5000) throw failure('timeout');
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+    let response, data;
+    try {
+      response = await fetch(url, {...build(strict), signal: AbortSignal.timeout(Math.min(ATTEMPT_MS, left))});
+      data = await response.json();
+    } catch (error) {
+      if (error?.name === 'TimeoutError') { console.error('Gemini timed out', model); throw failure('timeout'); }
+      if (!response) { console.error('Could not reach Gemini', model); throw failure('gemini_down'); }
+      data = {};
+    }
+    if (!response.ok) {
+      // Only the status goes to the log; the message could describe the key.
+      console.error('Gemini request failed', model, response.status, String(data.error?.status || ''));
+      throw failure(failureReason(response.status, data));
+    }
+    const candidate = data.candidates?.[0];
+    if (candidate?.finishReason !== 'STOP') {
+      console.error('Gemini reply incomplete', model, String(candidate?.finishReason || data.promptFeedback?.blockReason || 'empty'));
+      throw failure('bad_reply');
+    }
+    const output = (candidate.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+    let deadlines;
+    try { deadlines = JSON.parse(output).deadlines; } catch {}
+    if (!Array.isArray(deadlines)) { console.error('Gemini reply was not the expected JSON', model); throw failure('bad_reply'); }
+    return deadlines.slice(0, 30);
+  };
+
+  const models = [...new Set([process.env.GEMINI_MODEL || 'gemini-3.8-flash', ...BACKUP_MODELS])];
+  let first = null;
+  for (const [i, model] of models.entries()) {
+    let strict = true, waited = i > 0; // Only the first model gets a second chance when busy.
+    for (;;) {
+      try { return await attempt(model, strict); }
+      catch (error) {
+        first ||= error;
+        if (error.reason === 'key_rejected') throw error; // No other model would help.
+        // Gemini may refuse a schema it finds too complex, so describe it in words instead.
+        if (error.reason === 'request_rejected' && strict) { strict = false; continue; }
+        if (error.reason === 'gemini_down' && !waited) { waited = true; await new Promise(resolve => setTimeout(resolve, 1500)); continue; }
+        break;
+      }
+    }
   }
-  let data = await response.json().catch(() => ({}));
-  if (response.status === 400 && failureReason(400, data) === 'request_rejected') {
-    // Gemini may refuse a schema it finds too complex, so describe it in words instead.
-    console.error('Gemini refused the request, retrying without a schema');
-    response = await send(false);
-    data = await response.json().catch(() => ({}));
-  }
-  if (!response.ok) {
-    // Only the status goes to the log; the message could describe the key.
-    console.error('Gemini request failed', response.status, String(data.error?.status || ''));
-    throw failure(failureReason(response.status, data));
-  }
-  const candidate = data.candidates?.[0];
-  if (candidate?.finishReason !== 'STOP') {
-    console.error('Gemini reply incomplete', String(candidate?.finishReason || data.promptFeedback?.blockReason || 'empty'));
-    throw failure('bad_reply');
-  }
-  const output = (candidate.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-  const deadlines = JSON.parse(output).deadlines;
-  if (!Array.isArray(deadlines)) throw Error('Unexpected Gemini reply');
-  return deadlines.slice(0, 30);
+  throw first;
 }
 
 module.exports = async function handler(req, res) {
@@ -174,7 +198,6 @@ module.exports = async function handler(req, res) {
   try {
     return res.status(200).json({deadlines: await askGemini(key, image, mimeType, noticeDate)});
   } catch (error) {
-    if (error?.name === 'TimeoutError') console.error('Gemini request timed out');
-    return res.status(502).json({error: 'Gemini could not read this screenshot', reason: error?.reason || (error?.name === 'TimeoutError' ? 'timeout' : 'bad_reply')});
+    return res.status(502).json({error: 'Gemini could not read this screenshot', reason: error?.reason || 'bad_reply'});
   }
 };

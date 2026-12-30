@@ -69,6 +69,20 @@ test('retries without the schema when Gemini refuses it', async () => {
   assert.ok(format(1).schema && !format(2).schema && format(2).mimeType === 'APPLICATION_JSON');
 });
 
+test('moves to another model when the main one stays overloaded', async () => {
+  let tries = 0;
+  const {res, calls} = await call({gemini: () => tries++ < 2 ? new Response('{"error":{"status":"UNAVAILABLE"}}', {status: 503}) : reply([{title: 'Quiz'}])()});
+  assert.equal(res.code, 200);
+  assert.deepEqual(calls.slice(1).map(c => c.url.match(/models\/(.*):/)[1]), ['gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+});
+
+test('reports an overload only after every model fails, and stops at once for a bad key', async () => {
+  const down = await call({gemini: () => new Response('{}', {status: 503})});
+  assert.deepEqual([down.res.data.reason, down.calls.length], ['gemini_down', 5]);
+  const bad = await call({gemini: () => new Response('{}', {status: 403})});
+  assert.deepEqual([bad.res.data.reason, bad.calls.length], ['key_rejected', 2]);
+});
+
 test('accepts a key pasted with quotes', async () => {
   const {calls} = await call({key: '"' + KEY + '"', gemini: reply([])});
   assert.equal(calls[1].options.headers['x-goog-api-key'], KEY);
