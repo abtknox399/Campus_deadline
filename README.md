@@ -31,7 +31,7 @@ Never expose SMTP credentials, Google client secrets, Supabase service-role keys
 ## Security and scope
 Gmail authorization is separate from identity. Gmail read-only is a Google restricted scope that permits reading mail broadly; the application limits reads to trusted senders and only on request. Public distribution may require Google's verification. The Gmail token is held in memory only; no refresh token or Gmail credential is stored by the application. Reconnect after token expiry or reload. Disconnect revokes the current Google token; signing out clears in-memory access.
 
-Supabase provides authentication and cloud persistence. The campus_workspaces table stores deadline metadata, short evidence excerpts, and trusted senders under the verified auth user ID; owner-only row-level security and revision-checked updates protect separate workspaces. Full email bodies are not retained. Sign out on shared devices. The workspace reset action deletes the saved contents in the cloud; it is not just a browser cache reset. Older local prototype data is not migrated automatically. Do not put sensitive email content into calendar exports unless appropriate. The date parser is rule-based, not an LLM. It supports separate dated clauses, academic categories, urgency and today/tomorrow/day-after-tomorrow using the Gmail received timestamp in IST. Multiple dates in one clause remain unresolved; all candidates require approval. PDF attachment OCR, automatic Calendar API and Drive integration are deferred.
+Supabase provides authentication and cloud persistence. The campus_workspaces table stores deadline metadata, short evidence excerpts, and trusted senders under the verified auth user ID; owner-only row-level security and revision-checked updates protect separate workspaces. Full email bodies are not retained. Sign out on shared devices. The workspace reset action deletes the saved contents in the cloud; it is not just a browser cache reset. Older local prototype data is not migrated automatically. Do not put sensitive email content into calendar exports unless appropriate. The date parser for Gmail and PDF notices is rule-based, not an LLM; screenshots are read by Gemini. It supports separate dated clauses, academic categories, urgency and today/tomorrow/day-after-tomorrow using the Gmail received timestamp in IST. Multiple dates in one clause remain unresolved; all candidates require approval. PDF attachment OCR, automatic Calendar API and Drive integration are deferred.
 
 ## Verification
 Run a browser smoke test with a configured SMTP sender: request an OTP, verify it, test invalid/expired codes and resend cooldown; confirm no Gmail reads on sign-in or permission grant; add trusted domains; sync; approve/reject; sync again and check duplicates; disconnect; sign out; sign in as a second user and verify the first user's workspace is not displayed. Test permission denial, expired token, mismatched Google account, empty inbox and unsupported messages. Live OAuth/Gmail tests require configured credentials and a deployment.
@@ -48,21 +48,37 @@ The initial owner-scoped schema and revision trigger are applied to project `sqc
 - Privacy notice is a draft requiring owner contact, retention and account-deletion policy review before public launch. Basic Vercel security headers are configured; browser and OAuth compatibility tests remain pending.
 - Nine isolated extraction cases passed. This is not a measured real-world extraction accuracy benchmark. No AI-provider calls or email attachment OCR have been implemented.
 
+## Configure Gemini screenshot reading
+
+The Gemini API key is read only by the server function `api/analyse-screenshot.js`. It is never sent to the browser, logged or committed.
+
+1. Create a key in [Google AI Studio](https://aistudio.google.com/apikey).
+2. On your computer, copy `.env.example` to `.env.local` and set `GEMINI_API_KEY` in it. Git ignores `.env.local`. Run the app with `vercel dev`.
+3. For the deployed site, add `GEMINI_API_KEY` in the Vercel project under Settings > Environment Variables, then redeploy. The deployed site cannot see `.env.local`.
+
+`GEMINI_MODEL` optionally overrides the default model, `gemini-3.8-flash`. On the free Gemini tier Google may use submitted images to improve its products; the paid tier does not.
+
+Only signed-in users can call the function, with a best-effort limit of 10 screenshots a minute per user on each server instance. Set a quota or budget on the Google project as well, because anyone can register an account.
+
 ## Manual deadlines and screenshot analysis
 
 Use Add deadline from Overview or Academic deadlines to create a task with title, course, date, optional time, category, reminder and notes. The Edit action on an approved deadline preserves its existing ID and source evidence. Both use the authenticated Supabase workspace save queue. The ICS export reflects current dates and reminders; external calendar events already exported are not automatically updated.
 
-Analyse screenshot accepts PNG/JPEG/WebP up to 10 MB. Tesseract.js 6.0.1 is loaded only on explicit analysis, with English OCR running in a browser worker. Images are resized to at most 3000 pixels on the longest edge; very large decoded images are rejected. Correct the extracted text and optionally supply the notice date before creating candidates. Relative dates without a supplied notice date remain unresolved. Screenshot candidates are queued for review, not automatically scheduled. A hash of normalised recognised text and notice date prevents exact duplicate screenshot imports. Images and complete OCR text are not stored; short evidence and extracted task metadata are persisted. Live browser OCR accuracy, CDN accessibility and account-backed end-to-end tests remain pending.
+Analyse screenshot accepts PNG/JPEG/WebP up to 10 MB. Gemini reads the image and returns single dates, date ranges (a start and an end) and repeating deadlines. A range is overdue only after its last day. A repeating deadline is reviewed once and becomes one item per upcoming date on approval: up to 60 when the notice states an end, or the next 12 when it does not. If Gemini is unavailable, Tesseract.js 6.0.1 reads the image in the browser with English OCR, and the rule-based parser leaves notices with several dates for manual correction. Images are resized to at most 3000 pixels on the longest edge; very large decoded images are rejected. Correct the extracted text and optionally supply the notice date before creating candidates. Relative dates without a supplied notice date remain unresolved. Screenshot candidates are queued for review, not automatically scheduled. A hash of normalised recognised text and notice date prevents exact duplicate screenshot imports. Images and complete OCR text are not stored; short evidence and extracted task metadata are persisted. Live browser OCR accuracy, CDN accessibility and account-backed end-to-end tests remain pending.
 
 ## Standalone productivity
 
 - Complete or reopen any approved task. Overdue checks use the IST deadline and exclude completed tasks. The dashboard reminder feed runs while the site is open; no background push notification delivery is implemented. Schedule filters support today, next seven days, status, category and priority.
 - Manual creation supports daily/weekly series of 2–12 individual occurrences, with duplicate checking. Each occurrence can be edited or completed separately; series-wide changes are not supported.
 - Text-based PDF notices (10 MB, 30 pages, 20,000 extracted characters) can be processed locally with PDF.js 4.10.38. Scanned PDFs require screenshot OCR. The user reviews extracted text before saving candidates; source files are not persisted.
-- Live OCR/PDF, auth email delivery, browser accessibility and deployment tests remain required. No paid AI model, push notification service or direct Google synchronisation is required for the standalone scope.
+- Live OCR/PDF, auth email delivery, browser accessibility and deployment tests remain required. No push notification service or direct Google synchronisation is required for the standalone scope.
 
 ## Hosted OTP configuration
 
 The branded template and Management API payload are in `supabase/templates/email-otp.html` and `supabase/otp-auth-config.json`. Apply them in the dashboard or run `node scripts/configure-otp.mjs` to preview, then `node scripts/configure-otp.mjs --apply` with a locally supplied `SUPABASE_ACCESS_TOKEN` authorized for the project. The script verifies the applied settings by reading them back. Never share or commit a management access token. The payload enables email signups, requires confirmation, keeps the passwordless endpoint available, uses six digits, 600-second expiry and 60-second resend frequency, and configures both sign-in and confirmation email templates. It does not change SMTP or deploy the app. Hosted settings are not applied merely by committing these files. Configure SMTP with a verified sending address for public student registration; the built-in provider only supports organization team addresses and is heavily rate-limited.
 
 The former publication-search module has been removed. Legacy bookmark data, if present, is retained in the existing database column but is no longer read or updated by the active planner. Workspace reset clears active planner data, not archived legacy bookmarks.
+
+## Tests
+
+Run `node --test` for the schedule rules and the screenshot function. The tests use fake network responses and need no key.
