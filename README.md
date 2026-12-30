@@ -56,7 +56,7 @@ The Gemini API key is read only by the server function `api/analyse-screenshot.j
 2. On your computer, copy `.env.example` to `.env.local` and set `GEMINI_API_KEY` in it. Git ignores `.env.local`. Run the app with `vercel dev`.
 3. For the deployed site, add `GEMINI_API_KEY` in the Vercel project under Settings > Environment Variables, then redeploy. The deployed site cannot see `.env.local`.
 
-`GEMINI_MODEL` optionally overrides the default model, `gemini-3.8-flash`. On the free Gemini tier Google may use submitted images to improve its products; the paid tier does not.
+`GEMINI_MODEL` optionally overrides the default model, `gemini-3.8-flash`. If that model is overloaded, out of quota or too slow, the function tries `gemini-3.6-flash` and then `gemini-3.5-flash-lite`. On the free Gemini tier Google may use submitted images to improve its products; the paid tier does not.
 
 Only signed-in users can call the function, with a best-effort limit of 10 screenshots a minute per user on each server instance. Set a quota or budget on the Google project as well, because anyone can register an account.
 

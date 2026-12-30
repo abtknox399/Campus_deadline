@@ -51,6 +51,43 @@ test('a Gemini error does not leak the key to the browser or the log', async () 
   assert.ok(!JSON.stringify(res.data).includes(KEY) && !logs.join().includes(KEY));
 });
 
+test('says why Gemini failed', async () => {
+  const failing = (status, error = {}) => () => new Response(JSON.stringify({error}), {status});
+  assert.equal((await call({key: ''})).res.data.reason, 'no_key');
+  assert.equal((await call({gemini: failing(400, {details: [{reason: 'API_KEY_INVALID'}]})})).res.data.reason, 'key_rejected');
+  assert.equal((await call({gemini: failing(400)})).res.data.reason, 'request_rejected');
+  assert.equal((await call({gemini: failing(404)})).res.data.reason, 'model_missing');
+  assert.equal((await call({gemini: failing(429)})).res.data.reason, 'quota');
+  assert.equal((await call({gemini: () => { throw new DOMException('slow', 'TimeoutError'); }})).res.data.reason, 'timeout');
+});
+
+test('retries without the schema when Gemini refuses it', async () => {
+  let tries = 0;
+  const {res, calls} = await call({gemini: () => tries++ ? reply([{title: 'Quiz'}])() : new Response('{"error":{}}', {status: 400})});
+  assert.equal(res.code, 200);
+  const format = i => JSON.parse(calls[i].options.body).generationConfig.responseFormat.text;
+  assert.ok(format(1).schema && !format(2).schema && format(2).mimeType === 'APPLICATION_JSON');
+});
+
+test('moves to another model when the main one stays overloaded', async () => {
+  let tries = 0;
+  const {res, calls} = await call({gemini: () => tries++ < 2 ? new Response('{"error":{"status":"UNAVAILABLE"}}', {status: 503}) : reply([{title: 'Quiz'}])()});
+  assert.equal(res.code, 200);
+  assert.deepEqual(calls.slice(1).map(c => c.url.match(/models\/(.*):/)[1]), ['gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+});
+
+test('reports an overload only after every model fails, and stops at once for a bad key', async () => {
+  const down = await call({gemini: () => new Response('{}', {status: 503})});
+  assert.deepEqual([down.res.data.reason, down.calls.length], ['gemini_down', 5]);
+  const bad = await call({gemini: () => new Response('{}', {status: 403})});
+  assert.deepEqual([bad.res.data.reason, bad.calls.length], ['key_rejected', 2]);
+});
+
+test('accepts a key pasted with quotes', async () => {
+  const {calls} = await call({key: '"' + KEY + '"', gemini: reply([])});
+  assert.equal(calls[1].options.headers['x-goog-api-key'], KEY);
+});
+
 test('a cut-off reply is an error, not a partial list', async () => {
   assert.equal((await call({gemini: reply([{title: 'Quiz'}], 'MAX_TOKENS')})).res.code, 502);
 });
