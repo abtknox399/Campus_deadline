@@ -9,13 +9,13 @@ const MAX_PER_WINDOW = 10;
 const recent = new Map();
 
 const text = description => ({type: 'string', description});
+// Kept free of length and number limits, which Gemini can reject as too complex. schedule.js checks the values.
 const SCHEMA = {
   type: 'object',
   required: ['deadlines'],
   properties: {
     deadlines: {
       type: 'array',
-      maxItems: 30,
       items: {
         type: 'object',
         required: ['title', 'kind', 'category', 'course', 'venue', 'startDate', 'endDate', 'startTime', 'endTime', 'yearStated', 'evidence', 'unclear'],
@@ -35,10 +35,10 @@ const SCHEMA = {
             required: ['frequency', 'interval', 'weekdays', 'untilDate', 'count', 'exceptDates'],
             properties: {
               frequency: {type: 'string', enum: ['daily', 'weekly', 'monthly']},
-              interval: {type: 'integer', minimum: 1, maximum: 12, description: '1 for every, 2 for every other'},
+              interval: {type: 'integer', description: '1 for every, 2 for every other'},
               weekdays: {type: 'array', items: {type: 'string', enum: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']}, description: 'For weekly'},
               untilDate: text('Last possible YYYY-MM-DD, or empty if no end is stated'),
-              count: {type: 'integer', minimum: 0, maximum: 366, description: 'Stated number of occurrences, or 0'},
+              count: {type: 'integer', description: 'Stated number of occurrences, or 0'},
               exceptDates: {type: 'array', items: {type: 'string'}, description: 'Skipped dates, YYYY-MM-DD'}
             }
           },
@@ -72,7 +72,17 @@ function isDate(value) {
 function apiKey() {
   // Vercel supplies the variable when deployed; .env.local supplies it on your computer.
   if (!process.env.GEMINI_API_KEY) try { process.loadEnvFile('.env.local'); } catch {}
-  return (process.env.GEMINI_API_KEY || '').trim();
+  return (process.env.GEMINI_API_KEY || '').trim().replace(/^(["'])(.*)\1$/, '$2');
+}
+
+// A short code the page can explain. Google's own message is never passed on.
+function failure(reason) { return Object.assign(Error('Gemini failed'), {reason}); }
+function failureReason(status, data) {
+  const details = Array.isArray(data.error?.details) ? data.error.details : [];
+  if (status === 401 || status === 403 || details.some(d => d?.reason === 'API_KEY_INVALID')) return 'key_rejected';
+  if (status === 404) return 'model_missing';
+  if (status === 429) return 'quota';
+  return status >= 500 ? 'gemini_down' : 'request_rejected';
 }
 
 async function signedInUser(req) {
@@ -98,39 +108,45 @@ function overLimit(user, now = Date.now()) {
 async function askGemini(key, image, mimeType, noticeDate) {
   const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
   const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-  const request = {
+  const build = strict => ({
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'x-goog-api-key': key},
     body: JSON.stringify({
       systemInstruction: {parts: [{text: INSTRUCTIONS}]},
       contents: [{role: 'user', parts: [
         {inlineData: {mimeType, data: image}},
-        {text: `Today is ${today}. The notice date is ${noticeDate || 'not given; use a date shown on the notice, or today'}. Extract every deadline.`}
+        {text: `Today is ${today}. The notice date is ${noticeDate || 'not given; use a date shown on the notice, or today'}. Extract every deadline.` + (strict ? '' : ' Reply with JSON that follows this JSON Schema: ' + JSON.stringify(SCHEMA))}
       ]}],
       generationConfig: {
         maxOutputTokens: 32768,
         thinkingConfig: {thinkingLevel: 'LOW'},
-        responseFormat: {text: {mimeType: 'APPLICATION_JSON', schema: SCHEMA}}
+        responseFormat: {text: {mimeType: 'APPLICATION_JSON', ...(strict && {schema: SCHEMA})}}
       }
     })
-  };
+  });
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-  const send = () => fetch(url, {...request, signal: AbortSignal.timeout(45000)});
+  const send = (strict = true) => fetch(url, {...build(strict), signal: AbortSignal.timeout(45000)});
   let response = await send();
   if (response.status === 500 || response.status === 503) {
     await new Promise(resolve => setTimeout(resolve, 1000));
     response = await send();
   }
-  const data = await response.json().catch(() => ({}));
+  let data = await response.json().catch(() => ({}));
+  if (response.status === 400 && failureReason(400, data) === 'request_rejected') {
+    // Gemini may refuse a schema it finds too complex, so describe it in words instead.
+    console.error('Gemini refused the request, retrying without a schema');
+    response = await send(false);
+    data = await response.json().catch(() => ({}));
+  }
   if (!response.ok) {
     // Only the status goes to the log; the message could describe the key.
     console.error('Gemini request failed', response.status, String(data.error?.status || ''));
-    throw Error('Gemini request failed');
+    throw failure(failureReason(response.status, data));
   }
   const candidate = data.candidates?.[0];
   if (candidate?.finishReason !== 'STOP') {
     console.error('Gemini reply incomplete', String(candidate?.finishReason || data.promptFeedback?.blockReason || 'empty'));
-    throw Error('Gemini reply incomplete');
+    throw failure('bad_reply');
   }
   const output = (candidate.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
   const deadlines = JSON.parse(output).deadlines;
@@ -142,11 +158,11 @@ module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({error: 'Method not allowed'});
   const key = apiKey();
-  if (!key) return res.status(503).json({error: 'Gemini is not set up'});
+  if (!key) return res.status(503).json({error: 'Gemini is not set up', reason: 'no_key'});
   // Without this check anyone on the internet could spend the key's quota.
   let user = '';
-  try { user = await signedInUser(req); } catch { return res.status(502).json({error: 'Could not check your sign-in'}); }
-  if (!user) return res.status(401).json({error: 'Sign in again'});
+  try { user = await signedInUser(req); } catch { return res.status(502).json({error: 'Could not check your sign-in', reason: 'sign_in'}); }
+  if (!user) return res.status(401).json({error: 'Sign in again', reason: 'sign_in'});
 
   let body;
   try { body = req.body || {}; } catch { return res.status(400).json({error: 'Invalid request'}); }
@@ -154,11 +170,11 @@ module.exports = async function handler(req, res) {
   if (typeof image !== 'string' || !image || image.length > MAX_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image) || !MIME_TYPES.includes(mimeType) || (noticeDate && !isDate(noticeDate))) {
     return res.status(400).json({error: 'Invalid screenshot'});
   }
-  if (overLimit(user)) return res.status(429).json({error: 'Too many screenshots. Wait a minute.'});
+  if (overLimit(user)) return res.status(429).json({error: 'Too many screenshots. Wait a minute.', reason: 'too_fast'});
   try {
     return res.status(200).json({deadlines: await askGemini(key, image, mimeType, noticeDate)});
   } catch (error) {
     if (error?.name === 'TimeoutError') console.error('Gemini request timed out');
-    return res.status(502).json({error: 'Gemini could not read this screenshot'});
+    return res.status(502).json({error: 'Gemini could not read this screenshot', reason: error?.reason || (error?.name === 'TimeoutError' ? 'timeout' : 'bad_reply')});
   }
 };

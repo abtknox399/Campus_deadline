@@ -30,11 +30,25 @@ async function encodeForUpload(canvas){
   }
   throw Error('Image too large');
 }
+const GEMINI_PROBLEMS={
+  no_key:'the site has no Gemini key yet. The site owner needs to add GEMINI_API_KEY in Vercel and redeploy',
+  key_rejected:'Google did not accept the site\'s Gemini key. The site owner needs to check it',
+  model_missing:'the chosen Gemini model does not exist. The site owner needs to check GEMINI_MODEL',
+  quota:'the Gemini usage limit is reached. Try again later',
+  gemini_down:'Gemini is having problems. Try again in a few minutes',
+  timeout:'Gemini took too long to answer. Try again',
+  request_rejected:'Gemini refused the request',
+  bad_reply:'Gemini\'s answer was incomplete. Try again',
+  sign_in:'your sign-in could not be checked. Sign out and back in',
+  too_fast:'too many screenshots were sent. Wait a minute'
+};
+let geminiProblem='';
 async function readWithGemini(canvas,noticeDate){
+  geminiProblem='';
   const token=await window.campusAccessToken?.();
   if(!token)throw Error('No session');
   const response=await fetch('/api/analyse-screenshot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({image:await encodeForUpload(canvas),mimeType:'image/jpeg',noticeDate}),signal:AbortSignal.timeout(110000)});
-  if(!response.ok)throw Error('Gemini unavailable');
+  if(!response.ok){geminiProblem=GEMINI_PROBLEMS[(await response.json().catch(()=>({}))).reason]||'';throw Error('Gemini unavailable')}
   const {deadlines}=await response.json();
   if(!Array.isArray(deadlines))throw Error('Unexpected reply');
   const today=istToday();
@@ -113,7 +127,7 @@ async function importText(fallback){
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text.replace(/\s+/g,' ').trim().toLowerCase()+'|'+d));
     if(generation!==shotRun||!shot.open)return;
     const candidates=intelligence.candidates('Screenshot notice',text,d?Date.parse(d+'T12:00:00+05:30'):NaN);
-    if(fallback===true)for(const c of candidates)c.assumptions=[...(c.assumptions||[]),'Gemini was unavailable, so the basic reader was used. It can miss date ranges and repeating deadlines.'];
+    if(fallback===true)for(const c of candidates)c.assumptions=[...(c.assumptions||[]),'Gemini was not used'+(geminiProblem?' because '+geminiProblem:'')+'. The basic reader was used instead, and it can miss date ranges and repeating deadlines.'];
     await importCandidates('screenshot-'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join(''),candidates);
   }catch{if(generation===shotRun&&shot.open){el('screenshot-text-panel').hidden=false;shotStatus('Could not create review candidates. Try again.')}}
 }
