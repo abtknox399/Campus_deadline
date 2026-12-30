@@ -8,6 +8,14 @@
   font-display: swap;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+/* Digits only, with the slashed-zero alternate that the web build of Inter leaves out. */
+@font-face {
+  font-family: "Inter Digits";
+  src: url(/fonts/inter-digits.woff2) format("woff2");
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
 
 :root {
   --hue: 279;
@@ -44,7 +52,7 @@
   --text-sm: 13px;
   --text-md: 14px;
   --text-base: 15px;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Roboto Mono", monospace;
+  --code: "Inter Digits", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Roboto Mono", monospace;
 
   /* The header, content and footer all hang from this one inset. */
   --inset: max(clamp(16px, 3vw, 40px), (100% - 1440px) / 2);
@@ -172,7 +180,7 @@ aside {
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 12px 20px; color: var(--ink); text-decoration: none; }
 .brand-name { font-size: 16px; font-weight: 750; letter-spacing: -.03em; line-height: 1.25; white-space: nowrap; }
 .brand-ai { color: var(--accent); }
-.brand small { display: none; }
+.brand small { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-xs); font-weight: 600; letter-spacing: .04em; }
 .logo {
   position: relative;
   flex: none;
@@ -248,6 +256,7 @@ nav b {
 
 /* Header, content, footer */
 main { min-width: 0; }
+.page { scroll-margin-top: 50vh; }
 header {
   position: sticky;
   top: 0;
@@ -346,14 +355,13 @@ article, .stat { min-width: 0; padding: var(--pad); border: 1px solid var(--line
 }
 .float-card { position: absolute; border-radius: 16px; box-shadow: 0 14px 36px oklch(.28 .15 var(--hue) / .38); }
 .art-back { top: 14px; right: 25px; width: 210px; height: 145px; padding: 18px; opacity: .85; background: oklch(.68 .13 var(--hue)); transform: rotate(8deg); }
-.art-back span { display: block; width: 90px; height: 8px; border-radius: 4px; background: white; font-size: 0; }
+.art-back span { display: block; width: 90px; height: 8px; border-radius: 4px; background: white; }
 .art-lines { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 18px; }
 .art-lines i { height: 27px; border-radius: 6px; background: oklch(.77 .095 var(--hue)); }
 .art-lines i:nth-child(2) { background: oklch(.91 .08 var(--hue-ok)); }
 .art-front { left: 0; bottom: 18px; display: flex; align-items: center; gap: 11px; padding: 15px 17px; background: white; color: oklch(.26 .04 var(--hue)); transform: rotate(-5deg); font-size: var(--text-md); }
 .art-front small { display: block; color: oklch(.49 .035 var(--hue)); font-size: var(--text-xs); }
 .art-check { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 10px; background: oklch(.95 .045 var(--hue-ok)); color: oklch(.47 .1 var(--hue-ok)); font-size: 20px; }
-.art-spark { display: none; }
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
 .stat::before { content: "◈"; display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 12px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 18px; font-weight: 700; }
@@ -388,7 +396,10 @@ article, .stat { min-width: 0; padding: var(--pad); border: 1px solid var(--line
 #notice-search { margin: 0; }
 
 /* Review queue */
-.review-guide { display: none; }
+.review-guide { max-width: 72ch; margin-bottom: 20px; }
+.review-guide > span { display: none; }
+.review-guide strong { font-weight: 600; }
+.review-guide p { margin: 2px 0 0; color: var(--muted); font-size: var(--text-md); font-weight: 500; }
 .triage-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 14px var(--gap); margin: 16px 0; }
 .triage-fields dt { color: var(--muted); font-size: var(--text-sm); font-weight: 500; }
 .triage-fields dd { margin: 0; font-weight: 600; }
@@ -414,7 +425,7 @@ blockquote.evidence::after { content: "”"; color: var(--accent); font-weight: 
 .day.selected .event-dot { background: white; }
 .filterbar, .search { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .filterbar input, .search input { flex: 1 1 160px; width: auto; margin: 0; }
-.productivity-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 10px; margin: 12px 0; }
+.productivity-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
 .productivity-filters label { margin: 0; color: var(--muted); }
 #events .item > div:first-child, #events .item > .actions { flex: 1 1 100%; }
 #events .actions { gap: 6px; }
@@ -487,8 +498,8 @@ body.auth-locked {
 .auth-privacy { padding-top: 18px; border-top: 1px solid var(--line); }
 .auth-privacy strong { font-size: var(--text-md); }
 .auth-privacy p { margin: 4px 0 0; color: var(--muted); font-size: var(--text-sm); font-weight: 500; }
-/* Codes: monospaced, with a slashed zero so 0 and O can't be confused. */
-#auth-otp, code { font-family: var(--mono); font-variant-numeric: slashed-zero tabular-nums; }
+/* Codes: equal-width digits, with a slashed zero so 0 and O can't be confused. */
+#auth-otp, code { font-family: var(--code); font-variant-numeric: slashed-zero tabular-nums; }
 #auth-otp { font-size: 25px; font-weight: 500; letter-spacing: .3em; }
 
 .skip { position: absolute; left: 10px; top: -100px; z-index: 100; padding: 12px; border-radius: 9px; background: var(--surface); }
